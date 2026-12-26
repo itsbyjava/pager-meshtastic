@@ -86,33 +86,35 @@ void handleSimulate(){
 void handleAck(){state.alarm=false;state.title="Quittiert";state.detail="Bereit";setSimulationOutputs(false,false,false);saveConfig();JsonDocument d;d["ok"]=true;sendJson(200,d);}
 void drawDisplay(){
  display.clearBuffer();display.setFont(u8g2_font_6x10_tf);display.drawStr(0,9,"TASTIC PAGER");display.drawHLine(0,12,128);
- if(state.alarm){display.setFont(u8g2_font_7x14B_tf);display.drawStr(0,30,state.title.c_str());display.setFont(u8g2_font_6x10_tf);display.drawStr(0,44,state.detail.c_str());}
- else if(!anySelectedGroup()){display.setFont(u8g2_font_7x14B_tf);display.drawStr(0,31,"RUHEMODUS");display.setFont(u8g2_font_6x10_tf);display.drawStr(0,48,"Keine Schleife aktiv");display.drawStr(0,60,"LoRa-Funk bleibt aus");}
- else {
-  display.setFont(u8g2_font_6x10_tf);
-  if(state.page==0){
-   display.drawStr(0,24,"MELDEGRUPPEN AKTIV");int y=37,n=0;
-   for(JsonObject g:config["groups"].as<JsonArray>()){
-    if((g["enabled"]|false)&&(g["selected"]|false)&&n<3){
-     String line=String(g["shortName"]|"??")+" "+String(g["name"]|"");
-     display.drawStr(0,y,line.substring(0,20).c_str());y+=11;n++;
-    }
-   }
-  } else if(state.page==1){
-   display.drawStr(0,25,"DASHBOARD IM WLAN");
-   if(WiFi.status()==WL_CONNECTED){
-    String ip=WiFi.localIP().toString();
-    String line="IP: "+ip;
-    display.drawStr(0,42,line.c_str());
-    display.drawStr(0,57,"Browser: IP eingeben");
-   } else {
-    display.drawStr(0,42,"WLAN wird gesucht...");
-    display.drawStr(0,57,"TasticPager");
-   }
+ if(state.alarm){
+  display.setFont(u8g2_font_7x14B_tf);display.drawStr(0,30,state.title.c_str());
+  display.setFont(u8g2_font_6x10_tf);display.drawStr(0,44,state.detail.c_str());
+ } else if(state.page==1){
+  display.setFont(u8g2_font_6x10_tf);display.drawStr(0,25,"DASHBOARD IM WLAN");
+  if(WiFi.status()==WL_CONNECTED){
+   String line="IP: "+WiFi.localIP().toString();
+   display.drawStr(0,42,line.c_str());
+   display.drawStr(0,57,"Browser: IP eingeben");
   } else {
-   display.drawStr(0,24,"WLAN: TasticPager");
-   display.drawStr(0,39,WiFi.status()==WL_CONNECTED?"Status: verbunden":"Status: offline");
-   display.drawStr(0,55,"LoRa: nicht verbunden");
+   display.drawStr(0,42,"WLAN wird gesucht...");
+   display.drawStr(0,57,"Netz: TasticPager");
+  }
+ } else if(state.page==2){
+  display.setFont(u8g2_font_6x10_tf);display.drawStr(0,24,"WLAN: TasticPager");
+  display.drawStr(0,39,WiFi.status()==WL_CONNECTED?"Status: verbunden":"Status: offline");
+  display.drawStr(0,55,"LoRa: nicht verbunden");
+ } else if(!anySelectedGroup()){
+  display.setFont(u8g2_font_7x14B_tf);display.drawStr(0,31,"RUHEMODUS");
+  display.setFont(u8g2_font_6x10_tf);display.drawStr(0,48,"Keine Schleife aktiv");
+  display.drawStr(0,60,"LoRa-Funk bleibt aus");
+ } else {
+  display.setFont(u8g2_font_6x10_tf);display.drawStr(0,24,"MELDEGRUPPEN AKTIV");
+  int y=37,n=0;
+  for(JsonObject g:config["groups"].as<JsonArray>()){
+   if((g["enabled"]|false)&&(g["selected"]|false)&&n<3){
+    String line=String(g["shortName"]|"??")+" "+String(g["name"]|"");
+    display.drawStr(0,y,line.substring(0,20).c_str());y+=11;n++;
+   }
   }
  }
  display.sendBuffer();
@@ -146,27 +148,30 @@ void startWifiClient(){
 void maintainWifi(){
  if(strlen(WIFI_SSID)==0)return;
 
- if(WiFi.status()==WL_CONNECTED){
-  if(!mdnsStarted){
-   if(MDNS.begin(deviceHostname.c_str())){
-    MDNS.addService("http","tcp",80);
-    mdnsStarted=true;
-    Serial.printf("WLAN connected. IP: %s\n",WiFi.localIP().toString().c_str());
-    Serial.printf("Dashboard: http://%s/ or http://%s.local/\n",WiFi.localIP().toString().c_str(),deviceHostname.c_str());
-   } else {
-    Serial.println("mDNS start failed; use the IP address shown above.");
-   }
+ if(WiFi.status()!=WL_CONNECTED){
+  if(mdnsStarted){
+   MDNS.end();
+   mdnsStarted=false;
+  }
+  if(millis()-lastWifiAttempt>15000){
+   lastWifiAttempt=millis();
+   Serial.println("WLAN connection lost; reconnecting...");
+   WiFi.reconnect();
   }
   return;
  }
 
- if(millis()-lastWifiAttempt>15000){
-  lastWifiAttempt=millis();
-  Serial.println("WLAN connection lost; reconnecting...");
-  WiFi.reconnect();
+ if(!mdnsStarted){
+  if(MDNS.begin(deviceHostname.c_str())){
+   MDNS.addService("http","tcp",80);
+   mdnsStarted=true;
+   Serial.printf("WLAN connected. IP: %s\n",WiFi.localIP().toString().c_str());
+   Serial.printf("Dashboard: http://%s/ or http://%s.local/\n",WiFi.localIP().toString().c_str(),deviceHostname.c_str());
+  } else {
+   Serial.println("mDNS start failed; use the IP address shown above.");
+  }
  }
 }
-
 void setup(){
  Serial.begin(115200);pinMode(TP_PIN_PRG,INPUT_PULLUP);
  if(!LittleFS.begin(true))Serial.println("LittleFS mount failed");
