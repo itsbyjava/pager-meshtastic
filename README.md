@@ -9,6 +9,9 @@ Firmware/dashboard starter for Heltec WiFi LoRa 32 V3.2 and V4.3.
 - Dynamic alert groups (create, rename, delete, enable, multi-select)
 - Quiet mode when no groups are selected
 - Monochrome OLED status pages, including WLAN state and assigned IP address
+- Meshtastic TCP Client API receiver for decoded text messages (hardware test pending)
+- Dashboard configuration of the Meshtastic radio companion IP and TCP port
+- Alarm-code matching against enabled + selected alert groups
 - Simulated LED, vibration and audio alarm outputs
 - LittleFS + Preferences configuration persistence
 - Separate PlatformIO environments and partition layouts
@@ -38,7 +41,11 @@ After the device joins the WLAN:
 
 The dashboard remains available only while the board is connected to the same reachable local network. If the router uses client isolation or a guest network, devices may not be able to reach the dashboard.
 
+## Meshtastic radio companion
+
+The intended setup uses the V3.2 as TasticPager and the V4.3 as a separate Meshtastic radio. Both join the same WLAN. Enable Wi-Fi on the Meshtastic node, then enter its IP address and TCP port `4403` in the dashboard's **Meshtastic-Funkmodul** panel. The radio companion must be the correct V4.3 R2 or R8 firmware target; see `docs/meshtastic-integration.md`.
+
 ## Important limitations
-This is an experimental starter. It does not yet receive Meshtastic messages and does not transmit LoRa. Physical alarm outputs are not enabled. GPIO accessory assignments require checking the exact board revision and schematic. RST is a hardware reset line, not a second readable input; true two-button power-off/wake requires a separate power-latch/wake circuit or a different switch arrangement.
+This is an experimental starter. The Meshtastic TCP text receiver has been implemented and compile-checked, but it has not yet been hardware-tested against a live Meshtastic V4.3 node. TasticPager does not transmit LoRa. Physical alarm outputs are not enabled. GPIO accessory assignments require checking the exact board revision and schematic. RST is a hardware reset line, not a second readable input; true two-button power-off/wake requires a separate power-latch/wake circuit or a different switch arrangement.
 
 Do not deploy as a life-safety paging device. Treat all alarm functions as experimental until tested and validated end-to-end.
