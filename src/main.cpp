@@ -35,7 +35,7 @@ const char *DEFAULT_CONFIG = R"json({
 })json";
 
 void setSimulationOutputs(bool led,bool vibration,bool audio){
- outputs={led,vibration,audio};
+ outputs.led=led; outputs.vibration=vibration; outputs.audio=audio;
  config["outputs"]["led"]=led; config["outputs"]["vibration"]=vibration; config["outputs"]["audio"]=audio;
  // Physical driver hooks will be wired after safe GPIO/driver selection.
 }
