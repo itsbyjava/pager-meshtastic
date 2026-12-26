@@ -27,6 +27,8 @@ static const char *CONFIG_FILE = "/config.json";
 JsonDocument config;
 String deviceHostname;
 bool mdnsStarted = false;
+bool mdnsAttempted = false;
+bool wifiConnectionLogged = false;
 unsigned long lastWifiAttempt = 0;
 
 struct AlarmOutputs { bool led=false, vibration=false, audio=false; } outputs;
@@ -153,6 +155,8 @@ void maintainWifi(){
    MDNS.end();
    mdnsStarted=false;
   }
+  mdnsAttempted=false;
+  wifiConnectionLogged=false;
   if(millis()-lastWifiAttempt>15000){
    lastWifiAttempt=millis();
    Serial.println("WLAN connection lost; reconnecting...");
@@ -161,14 +165,20 @@ void maintainWifi(){
   return;
  }
 
- if(!mdnsStarted){
+ if(!wifiConnectionLogged){
+  wifiConnectionLogged=true;
+  Serial.printf("WLAN connected. IP: %s\n",WiFi.localIP().toString().c_str());
+  Serial.printf("Dashboard URL: http://%s/\n",WiFi.localIP().toString().c_str());
+ }
+
+ if(!mdnsAttempted){
+  mdnsAttempted=true;
   if(MDNS.begin(deviceHostname.c_str())){
    MDNS.addService("http","tcp",80);
    mdnsStarted=true;
-   Serial.printf("WLAN connected. IP: %s\n",WiFi.localIP().toString().c_str());
-   Serial.printf("Dashboard: http://%s/ or http://%s.local/\n",WiFi.localIP().toString().c_str(),deviceHostname.c_str());
+   Serial.printf("mDNS URL: http://%s.local/\n",deviceHostname.c_str());
   } else {
-   Serial.println("mDNS start failed; use the IP address shown above.");
+   Serial.println("mDNS unavailable; use the IP address above.");
   }
  }
 }
