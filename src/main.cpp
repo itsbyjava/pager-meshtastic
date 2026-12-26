@@ -7,6 +7,7 @@
 #include <ArduinoJson.h>
 #include <U8g2lib.h>
 #include "board_pins.h"
+#include "meshtastic_tcp.h"
 #if __has_include("wifi_secrets.h")
   #include "wifi_secrets.h"
 #endif
@@ -35,11 +36,15 @@ struct AlarmOutputs { bool led=false, vibration=false, audio=false; } outputs;
 struct PagerState { bool alarm=false; String title="Kein Alarm"; String detail="Bereit"; uint8_t page=0; } state;
 unsigned long lastDisplay=0, prgDownAt=0;
 bool prgWasDown=false;
+String lastMeshtasticText="";
+uint32_t lastMeshtasticFrom=0;
+unsigned long lastMeshtasticAt=0;
 
 const char *DEFAULT_CONFIG = R"json({
  "deviceName":"TasticPager",
  "display":{"home":"overview","pages":["overview","groups","status"]},
  "outputs":{"mode":"simulation","led":false,"vibration":false,"audio":false},
+ "meshtastic":{"enabled":false,"host":"","port":4403},
  "groups":[
   {"id":"grp-fw","name":"Feuerwehr","shortName":"FW","enabled":true,"selected":true,"alarmCode":"FW001","priority":1},
   {"id":"grp-rd","name":"Rettungsdienst","shortName":"RD","enabled":true,"selected":true,"alarmCode":"RD001","priority":1},
@@ -66,6 +71,54 @@ void loadConfig(){
  if(!ok){prefs.begin("tasticpager",true);String s=prefs.getString("config","");prefs.end();if(s.length())ok=deserializeJson(config,s)==DeserializationError::Ok;}
  if(!ok){deserializeJson(config,DEFAULT_CONFIG);saveConfig();}
 }
+void configureMeshtasticFromConfig(){
+ String host=config["meshtastic"]["host"] | "";
+ bool enabled=config["meshtastic"]["enabled"] | false;
+ uint16_t port=config["meshtastic"]["port"] | 4403;
+ meshtasticTcpConfigure(enabled,host.c_str(),port);
+}
+
+void onMeshtasticText(uint32_t from,uint32_t to,uint8_t channel,const char *text){
+ String message=text?String(text):String();
+ if(message.isEmpty())return;
+ lastMeshtasticText=message;
+ lastMeshtasticFrom=from;
+ lastMeshtasticAt=millis();
+ Serial.printf("[MESHTASTIC] from=%08lX channel=%u: %s\n",(unsigned long)from,channel,message.c_str());
+
+ for(JsonObject g:config["groups"].as<JsonArray>()){
+  if(!(g["enabled"]|false)||!(g["selected"]|false))continue;
+  String code=g["alarmCode"] | "";
+  if(code.isEmpty()||!message.startsWith(code))continue;
+  if(message.length()>code.length()){
+   char separator=message.charAt(code.length());
+   if(separator!=' '&&separator!=':'&&separator!='-'&&separator!=';')continue;
+  }
+  state.alarm=true;
+  state.title=String(g["shortName"] | g["name"] | "ALARM");
+  String detail=message.substring(code.length());
+  detail.trim();
+  if(detail.isEmpty())detail=String(g["name"] | "Meldung");
+  state.detail=detail.substring(0,30);
+  state.page=0;
+  Serial.printf("[TASTICPAGER] Alarm matched group %s (%s)\n",code.c_str(),state.title.c_str());
+  break;
+ }
+}
+
+void handleStatus(){
+ JsonDocument d;
+ d["wifiConnected"]=WiFi.status()==WL_CONNECTED;
+ d["wifiIp"]=WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():"";
+ d["meshtasticEnabled"]=config["meshtastic"]["enabled"] | false;
+ d["meshtasticConnected"]=meshtasticTcpConnected();
+ d["meshtasticHost"]=String(config["meshtastic"]["host"] | "");
+ d["lastMessage"]=lastMeshtasticText;
+ d["lastMessageFrom"]=lastMeshtasticFrom;
+ d["lastMessageAgeMs"]=lastMeshtasticAt?millis()-lastMeshtasticAt:0;
+ sendJson(200,d);
+}
+
 bool anySelectedGroup(){
  for(JsonObject g:config["groups"].as<JsonArray>()) if((g["enabled"]|false)&&(g["selected"]|false)) return true;
  return false;
@@ -76,7 +129,7 @@ void handleConfigPost(){
  JsonDocument incoming;
  if(deserializeJson(incoming,server.arg("plain"))){server.send(400,"text/plain","Invalid JSON");return;}
  if(!incoming["groups"].is<JsonArray>()||incoming["groups"].as<JsonArray>().size()>32){server.send(400,"text/plain","groups must contain 0..32 entries");return;}
- config=incoming;saveConfig();sendJson(200,config);
+ config=incoming;saveConfig();configureMeshtasticFromConfig();sendJson(200,config);
 }
 void handleSimulate(){
  JsonDocument d;if(deserializeJson(d,server.arg("plain"))){server.send(400,"text/plain","Invalid JSON");return;}
@@ -104,7 +157,7 @@ void drawDisplay(){
  } else if(state.page==2){
   display.setFont(u8g2_font_6x10_tf);display.drawStr(0,24,"WLAN: TasticPager");
   display.drawStr(0,39,WiFi.status()==WL_CONNECTED?"Status: verbunden":"Status: offline");
-  display.drawStr(0,55,"LoRa: nicht verbunden");
+  display.drawStr(0,55,meshtasticTcpConnected()?"Meshtastic: verbunden":"Meshtastic: getrennt");
  } else if(!anySelectedGroup()){
   display.setFont(u8g2_font_7x14B_tf);display.drawStr(0,31,"RUHEMODUS");
   display.setFont(u8g2_font_6x10_tf);display.drawStr(0,48,"Keine Schleife aktiv");
@@ -186,11 +239,14 @@ void setup(){
  Serial.begin(115200);pinMode(TP_PIN_PRG,INPUT_PULLUP);
  if(!LittleFS.begin(true))Serial.println("LittleFS mount failed");
  loadConfig();display.begin();display.setContrast(180);
+ configureMeshtasticFromConfig();
+ meshtasticTcpSetTextCallback(onMeshtasticText);
 
  startWifiClient();
 
  server.on("/",HTTP_GET,[]{if(LittleFS.exists("/index.html")){File f=LittleFS.open("/index.html","r");server.streamFile(f,"text/html");f.close();}else server.send(500,"text/plain","Run Upload Filesystem Image");});
  server.on("/api/config",HTTP_GET,handleConfigGet);server.on("/api/config",HTTP_POST,handleConfigPost);
+ server.on("/api/status",HTTP_GET,handleStatus);
  server.on("/api/simulate",HTTP_POST,handleSimulate);server.on("/api/ack",HTTP_POST,handleAck);
  server.onNotFound([](){server.send(404,"text/plain","Not found");});server.begin();
  Serial.printf("%s dashboard server started in WLAN-client mode.\n",TP_BOARD_NAME);
@@ -199,6 +255,7 @@ void setup(){
 
 void loop(){
  maintainWifi();
+ meshtasticTcpLoop();
  server.handleClient();
  handlePrgButton();
  if(millis()-lastDisplay>400){drawDisplay();lastDisplay=millis();}
