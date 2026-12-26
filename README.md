@@ -23,9 +23,7 @@ The repository is public, so real WLAN credentials are deliberately not stored i
    - `TASTIC_WIFI_PASSWORD`: your Wi-Fi password
 3. Save the file. The real `wifi_secrets.h` is excluded by `.gitignore` and should not be committed.
 
-Example values for the requested network:
-- SSID: `TasticPager`
-- Password: `TasticPager!`
+Enter the SSID and password of the local network that the device should join. Do not put real passwords into this public repository.
 
 The router must provide a 2.4 GHz WLAN compatible with the ESP32-S3. The Heltec joins that existing WLAN in station/client mode; no TasticPager setup hotspot is created.
 
