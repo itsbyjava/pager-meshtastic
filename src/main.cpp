@@ -1,0 +1,97 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <LittleFS.h>
+#include <Preferences.h>
+#include <ArduinoJson.h>
+#include <U8g2lib.h>
+#include "board_pins.h"
+
+WebServer server(80);
+Preferences prefs;
+U8G2_SSD1306_128X64_NONAME_F_HW_I2C display(U8G2_R0, TP_PIN_OLED_RST, TP_PIN_OLED_SCL, TP_PIN_OLED_SDA);
+static const char *AP_SSID = "TasticPager-Setup";
+static const char *AP_PASS = "PagerSetup26";
+static const char *CONFIG_FILE = "/config.json";
+JsonDocument config;
+
+struct AlarmOutputs { bool led=false, vibration=false, audio=false; } outputs;
+struct PagerState { bool alarm=false; String title="Kein Alarm"; String detail="Bereit"; uint8_t page=0; } state;
+unsigned long lastDisplay=0, prgDownAt=0;
+bool prgWasDown=false;
+
+const char *DEFAULT_CONFIG = R"json({
+ "deviceName":"TasticPager",
+ "display":{"home":"overview","pages":["overview","groups","status"]},
+ "outputs":{"mode":"simulation","led":false,"vibration":false,"audio":false},
+ "groups":[
+  {"id":"grp-fw","name":"Feuerwehr","shortName":"FW","enabled":true,"selected":true,"alarmCode":"FW001","priority":1},
+  {"id":"grp-rd","name":"Rettungsdienst","shortName":"RD","enabled":true,"selected":true,"alarmCode":"RD001","priority":1},
+  {"id":"grp-th","name":"Technische Hilfe","shortName":"TH","enabled":true,"selected":true,"alarmCode":"TH001","priority":2},
+  {"id":"grp-ks","name":"Katastrophenschutz","shortName":"KS","enabled":true,"selected":false,"alarmCode":"KS001","priority":2},
+  {"id":"grp-info","name":"Information","shortName":"INFO","enabled":true,"selected":false,"alarmCode":"INFO01","priority":3},
+  {"id":"grp-son","name":"Sondermeldung","shortName":"SON","enabled":true,"selected":false,"alarmCode":"SON001","priority":2}
+ ]
+})json";
+
+void setSimulationOutputs(bool led,bool vibration,bool audio){
+ outputs={led,vibration,audio};
+ config["outputs"]["led"]=led; config["outputs"]["vibration"]=vibration; config["outputs"]["audio"]=audio;
+ // Physical driver hooks will be wired after safe GPIO/driver selection.
+}
+void saveConfig(){
+ String s; serializeJson(config,s);
+ File f=LittleFS.open(CONFIG_FILE,"w"); if(f){f.print(s);f.close();}
+ prefs.begin("tasticpager",false); prefs.putString("config",s); prefs.end();
+}
+void loadConfig(){
+ bool ok=false;
+ if(LittleFS.exists(CONFIG_FILE)){File f=LittleFS.open(CONFIG_FILE,"r");if(f){ok=deserializeJson(config,f)==DeserializationError::Ok;f.close();}}
+ if(!ok){prefs.begin("tasticpager",true);String s=prefs.getString("config","");prefs.end();if(s.length())ok=deserializeJson(config,s)==DeserializationError::Ok;}
+ if(!ok){deserializeJson(config,DEFAULT_CONFIG);saveConfig();}
+}
+bool anySelectedGroup(){
+ for(JsonObject g:config["groups"].as<JsonArray>()) if((g["enabled"]|false)&&(g["selected"]|false)) return true;
+ return false;
+}
+void sendJson(int status,JsonDocument &doc){String s;serializeJson(doc,s);server.send(status,"application/json; charset=utf-8",s);}
+void handleConfigGet(){sendJson(200,config);}
+void handleConfigPost(){
+ JsonDocument incoming;
+ if(deserializeJson(incoming,server.arg("plain"))){server.send(400,"text/plain","Invalid JSON");return;}
+ if(!incoming["groups"].is<JsonArray>()||incoming["groups"].as<JsonArray>().size()>32){server.send(400,"text/plain","groups must contain 0..32 entries");return;}
+ config=incoming;saveConfig();sendJson(200,config);
+}
+void handleSimulate(){
+ JsonDocument d;if(deserializeJson(d,server.arg("plain"))){server.send(400,"text/plain","Invalid JSON");return;}
+ bool l=d["led"]|false,v=d["vibration"]|false,a=d["audio"]|false;
+ setSimulationOutputs(l,v,a);state.alarm=l||v||a;
+ state.title=state.alarm?"TESTALARM":"Kein Alarm";state.detail=state.alarm?"Dashboard-Simulation":"Bereit";saveConfig();
+ JsonDocument out;out["ok"]=true;out["mode"]="simulation";sendJson(200,out);
+}
+void handleAck(){state.alarm=false;state.title="Quittiert";state.detail="Bereit";setSimulationOutputs(false,false,false);saveConfig();JsonDocument d;d["ok"]=true;sendJson(200,d);}
+void drawDisplay(){
+ display.clearBuffer();display.setFont(u8g2_font_6x10_tf);display.drawStr(0,9,"TASTIC PAGER");display.drawHLine(0,12,128);
+ if(state.alarm){display.setFont(u8g2_font_7x14B_tf);display.drawStr(0,30,state.title.c_str());display.setFont(u8g2_font_6x10_tf);display.drawStr(0,44,state.detail.c_str());}
+ else if(!anySelectedGroup()){display.setFont(u8g2_font_7x14B_tf);display.drawStr(0,31,"RUHEMODUS");display.setFont(u8g2_font_6x10_tf);display.drawStr(0,48,"Keine Schleife aktiv");display.drawStr(0,60,"LoRa-Funk bleibt aus");}
+ else {display.setFont(u8g2_font_6x10_tf);if(state.page==0){display.drawStr(0,24,"MELDEGRUPPEN AKTIV");int y=37,n=0;for(JsonObject g:config["groups"].as<JsonArray>()){if((g["enabled"]|false)&&(g["selected"]|false)&&n<3){String line=String(g["shortName"]|"??")+" "+String(g["name"]|"");display.drawStr(0,y,line.substring(0,20).c_str());y+=11;n++;}}}else if(state.page==1){display.drawStr(0,25,"AUSWAHL IM WEBINTERFACE");display.drawStr(0,42,"192.168.4.1");}else{display.drawStr(0,24,"WLAN: TasticPager-Setup");display.drawStr(0,39,"IP: 192.168.4.1");display.drawStr(0,55,"LoRa: nicht verbunden");}}
+ display.sendBuffer();
+}
+void handlePrgButton(){
+ bool down=digitalRead(TP_PIN_PRG)==LOW;
+ if(down&&!prgWasDown){prgDownAt=millis();prgWasDown=true;}
+ if(!down&&prgWasDown){if(millis()-prgDownAt<1200)state.page=(state.page+1)%3;prgWasDown=false;}
+ // RST is hardware reset, not a readable second key. No fake dual-key shutdown.
+}
+void setup(){
+ Serial.begin(115200);pinMode(TP_PIN_PRG,INPUT_PULLUP);
+ if(!LittleFS.begin(true))Serial.println("LittleFS mount failed");
+ loadConfig();display.begin();display.setContrast(180);
+ WiFi.mode(WIFI_AP);WiFi.softAP(AP_SSID,AP_PASS);
+ server.on("/",HTTP_GET,[]{if(LittleFS.exists("/index.html")){File f=LittleFS.open("/index.html","r");server.streamFile(f,"text/html");f.close();}else server.send(500,"text/plain","Run Upload Filesystem Image");});
+ server.on("/api/config",HTTP_GET,handleConfigGet);server.on("/api/config",HTTP_POST,handleConfigPost);
+ server.on("/api/simulate",HTTP_POST,handleSimulate);server.on("/api/ack",HTTP_POST,handleAck);
+ server.onNotFound([](){server.send(404,"text/plain","Not found");});server.begin();drawDisplay();
+ Serial.printf("%s AP IP %s\n",TP_BOARD_NAME,WiFi.softAPIP().toString().c_str());
+}
+void loop(){server.handleClient();handlePrgButton();if(millis()-lastDisplay>400){drawDisplay();lastDisplay=millis();}delay(2);}
