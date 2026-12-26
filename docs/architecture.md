@@ -17,8 +17,8 @@ Official references:
 3. GroupRegistry: dynamic group IDs, names, short names, enabled/selected state and alarm matching rules.
 4. AlertEngine: match an inbound Meshtastic application message to selected groups and priority.
 5. OutputDrivers: LED/NeoPixel, vibration MOSFET driver and audio driver; simulation and hardware implementations share the same interface.
-6. WebConfig: local AP, dashboard, validation and persistent JSON configuration.
-7. MeshtasticAdapter: message transport/parser, to be implemented after the Meshtastic firmware integration strategy is chosen.
+6. WebConfig: WLAN-client dashboard, validation and persistent JSON configuration.
+7. MeshtasticAdapter: Wi-Fi TCP Client API connection, Protobuf framing/decoding and decoded-text callback.
 
 ## Meldegruppen model
 Each group has a stable, generated ID independent from the editable title. A group can be:
