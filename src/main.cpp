@@ -70,6 +70,17 @@ void loadConfig(){
  if(LittleFS.exists(CONFIG_FILE)){File f=LittleFS.open(CONFIG_FILE,"r");if(f){ok=deserializeJson(config,f)==DeserializationError::Ok;f.close();}}
  if(!ok){prefs.begin("tasticpager",true);String s=prefs.getString("config","");prefs.end();if(s.length())ok=deserializeJson(config,s)==DeserializationError::Ok;}
  if(!ok){deserializeJson(config,DEFAULT_CONFIG);saveConfig();}
+ bool needsSave=false;
+ if(!config["meshtastic"].is<JsonObject>()){
+  config["meshtastic"]["enabled"]=false;
+  config["meshtastic"]["host"]="";
+  config["meshtastic"]["port"]=4403;
+  needsSave=true;
+ } else if(!config["meshtastic"]["port"].is<uint16_t>()){
+  config["meshtastic"]["port"]=4403;
+  needsSave=true;
+ }
+ if(needsSave)saveConfig();
 }
 void configureMeshtasticFromConfig(){
  String host=config["meshtastic"]["host"] | "";
@@ -95,7 +106,9 @@ void onMeshtasticText(uint32_t from,uint32_t to,uint8_t channel,const char *text
    if(separator!=' '&&separator!=':'&&separator!='-'&&separator!=';')continue;
   }
   state.alarm=true;
-  state.title=String(g["shortName"] | g["name"] | "ALARM");
+  String groupTitle=g["shortName"] | "";
+  if(groupTitle.isEmpty())groupTitle=String(g["name"] | "ALARM");
+  state.title=groupTitle;
   String detail=message.substring(code.length());
   detail.trim();
   if(detail.isEmpty())detail=String(g["name"] | "Meldung");
@@ -116,6 +129,9 @@ void handleStatus(){
  d["lastMessage"]=lastMeshtasticText;
  d["lastMessageFrom"]=lastMeshtasticFrom;
  d["lastMessageAgeMs"]=lastMeshtasticAt?millis()-lastMeshtasticAt:0;
+ d["alarmActive"]=state.alarm;
+ d["alarmTitle"]=state.title;
+ d["alarmDetail"]=state.detail;
  sendJson(200,d);
 }
 
