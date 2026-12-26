@@ -49,5 +49,5 @@ A Meshtastic firmware fork running TasticPager modules on a single board remains
 
 No LoRa RX/TX is enabled in the current TasticPager firmware. Do not treat this project as an operational emergency paging receiver.
 
-## Security / field readiness
-V0.1 is for bench development only. The AP passphrase is a development default and should be changed. The configuration API has no user authentication yet. Add a pairing/credential flow and authenticated remote control before any field use. Validate all incoming message signatures/IDs, replay behavior and fail-safe timeout before relying on alerts.
+## WLAN / security / field readiness
+The TasticPager firmware joins an existing 2.4 GHz WLAN as a client; it does not create an access point. WLAN credentials belong in the local, Git-ignored include/wifi_secrets.h file and must not be committed to the public repository. The dashboard is reached through the IP assigned by the router (or the device-specific mDNS hostname when supported). The configuration API has no user authentication yet. Add authenticated access before any field use. Validate all incoming message signatures/IDs, replay behavior and fail-safe timeout before relying on alerts.
