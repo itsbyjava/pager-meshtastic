@@ -1,19 +1,33 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include <WebServer.h>
 #include <LittleFS.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <U8g2lib.h>
 #include "board_pins.h"
+#if __has_include("wifi_secrets.h")
+  #include "wifi_secrets.h"
+#endif
+
+#ifndef TASTIC_WIFI_SSID
+  #define TASTIC_WIFI_SSID ""
+#endif
+#ifndef TASTIC_WIFI_PASSWORD
+  #define TASTIC_WIFI_PASSWORD ""
+#endif
 
 WebServer server(80);
 Preferences prefs;
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C display(U8G2_R0, TP_PIN_OLED_RST, TP_PIN_OLED_SCL, TP_PIN_OLED_SDA);
-static const char *AP_SSID = "TasticPager-Setup";
-static const char *AP_PASS = "PagerSetup26";
+static const char *WIFI_SSID = TASTIC_WIFI_SSID;
+static const char *WIFI_PASSWORD = TASTIC_WIFI_PASSWORD;
 static const char *CONFIG_FILE = "/config.json";
 JsonDocument config;
+String deviceHostname;
+bool mdnsStarted = false;
+unsigned long lastWifiAttempt = 0;
 
 struct AlarmOutputs { bool led=false, vibration=false, audio=false; } outputs;
 struct PagerState { bool alarm=false; String title="Kein Alarm"; String detail="Bereit"; uint8_t page=0; } state;
@@ -74,7 +88,33 @@ void drawDisplay(){
  display.clearBuffer();display.setFont(u8g2_font_6x10_tf);display.drawStr(0,9,"TASTIC PAGER");display.drawHLine(0,12,128);
  if(state.alarm){display.setFont(u8g2_font_7x14B_tf);display.drawStr(0,30,state.title.c_str());display.setFont(u8g2_font_6x10_tf);display.drawStr(0,44,state.detail.c_str());}
  else if(!anySelectedGroup()){display.setFont(u8g2_font_7x14B_tf);display.drawStr(0,31,"RUHEMODUS");display.setFont(u8g2_font_6x10_tf);display.drawStr(0,48,"Keine Schleife aktiv");display.drawStr(0,60,"LoRa-Funk bleibt aus");}
- else {display.setFont(u8g2_font_6x10_tf);if(state.page==0){display.drawStr(0,24,"MELDEGRUPPEN AKTIV");int y=37,n=0;for(JsonObject g:config["groups"].as<JsonArray>()){if((g["enabled"]|false)&&(g["selected"]|false)&&n<3){String line=String(g["shortName"]|"??")+" "+String(g["name"]|"");display.drawStr(0,y,line.substring(0,20).c_str());y+=11;n++;}}}else if(state.page==1){display.drawStr(0,25,"AUSWAHL IM WEBINTERFACE");display.drawStr(0,42,"192.168.4.1");}else{display.drawStr(0,24,"WLAN: TasticPager-Setup");display.drawStr(0,39,"IP: 192.168.4.1");display.drawStr(0,55,"LoRa: nicht verbunden");}}
+ else {
+  display.setFont(u8g2_font_6x10_tf);
+  if(state.page==0){
+   display.drawStr(0,24,"MELDEGRUPPEN AKTIV");int y=37,n=0;
+   for(JsonObject g:config["groups"].as<JsonArray>()){
+    if((g["enabled"]|false)&&(g["selected"]|false)&&n<3){
+     String line=String(g["shortName"]|"??")+" "+String(g["name"]|"");
+     display.drawStr(0,y,line.substring(0,20).c_str());y+=11;n++;
+    }
+   }
+  } else if(state.page==1){
+   display.drawStr(0,25,"DASHBOARD IM WLAN");
+   if(WiFi.status()==WL_CONNECTED){
+    String ip=WiFi.localIP().toString();
+    String line="IP: "+ip;
+    display.drawStr(0,42,line.c_str());
+    display.drawStr(0,57,"Browser: IP eingeben");
+   } else {
+    display.drawStr(0,42,"WLAN wird gesucht...");
+    display.drawStr(0,57,"TasticPager");
+   }
+  } else {
+   display.drawStr(0,24,"WLAN: TasticPager");
+   display.drawStr(0,39,WiFi.status()==WL_CONNECTED?"Status: verbunden":"Status: offline");
+   display.drawStr(0,55,"LoRa: nicht verbunden");
+  }
+ }
  display.sendBuffer();
 }
 void handlePrgButton(){
@@ -83,15 +123,69 @@ void handlePrgButton(){
  if(!down&&prgWasDown){if(millis()-prgDownAt<1200)state.page=(state.page+1)%3;prgWasDown=false;}
  // RST is hardware reset, not a readable second key. No fake dual-key shutdown.
 }
+void startWifiClient(){
+ WiFi.mode(WIFI_STA);
+ WiFi.persistent(false);
+ WiFi.setAutoReconnect(true);
+
+ String mac=WiFi.macAddress();
+ mac.replace(":","");
+ deviceHostname="tasticpager-"+mac.substring(mac.length()>6?mac.length()-6:0);
+ WiFi.setHostname(deviceHostname.c_str());
+
+ if(strlen(WIFI_SSID)==0){
+  Serial.println("WLAN credentials missing. Create include/wifi_secrets.h.");
+  return;
+ }
+
+ Serial.printf("Connecting to WLAN '%s'...\n",WIFI_SSID);
+ WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
+ lastWifiAttempt=millis();
+}
+
+void maintainWifi(){
+ if(strlen(WIFI_SSID)==0)return;
+
+ if(WiFi.status()==WL_CONNECTED){
+  if(!mdnsStarted){
+   if(MDNS.begin(deviceHostname.c_str())){
+    MDNS.addService("http","tcp",80);
+    mdnsStarted=true;
+    Serial.printf("WLAN connected. IP: %s\n",WiFi.localIP().toString().c_str());
+    Serial.printf("Dashboard: http://%s/ or http://%s.local/\n",WiFi.localIP().toString().c_str(),deviceHostname.c_str());
+   } else {
+    Serial.println("mDNS start failed; use the IP address shown above.");
+   }
+  }
+  return;
+ }
+
+ if(millis()-lastWifiAttempt>15000){
+  lastWifiAttempt=millis();
+  Serial.println("WLAN connection lost; reconnecting...");
+  WiFi.reconnect();
+ }
+}
+
 void setup(){
  Serial.begin(115200);pinMode(TP_PIN_PRG,INPUT_PULLUP);
  if(!LittleFS.begin(true))Serial.println("LittleFS mount failed");
  loadConfig();display.begin();display.setContrast(180);
- WiFi.mode(WIFI_AP);WiFi.softAP(AP_SSID,AP_PASS);
+
+ startWifiClient();
+
  server.on("/",HTTP_GET,[]{if(LittleFS.exists("/index.html")){File f=LittleFS.open("/index.html","r");server.streamFile(f,"text/html");f.close();}else server.send(500,"text/plain","Run Upload Filesystem Image");});
  server.on("/api/config",HTTP_GET,handleConfigGet);server.on("/api/config",HTTP_POST,handleConfigPost);
  server.on("/api/simulate",HTTP_POST,handleSimulate);server.on("/api/ack",HTTP_POST,handleAck);
- server.onNotFound([](){server.send(404,"text/plain","Not found");});server.begin();drawDisplay();
- Serial.printf("%s AP IP %s\n",TP_BOARD_NAME,WiFi.softAPIP().toString().c_str());
+ server.onNotFound([](){server.send(404,"text/plain","Not found");});server.begin();
+ Serial.printf("%s dashboard server started in WLAN-client mode.\n",TP_BOARD_NAME);
+ drawDisplay();
 }
-void loop(){server.handleClient();handlePrgButton();if(millis()-lastDisplay>400){drawDisplay();lastDisplay=millis();}delay(2);}
+
+void loop(){
+ maintainWifi();
+ server.handleClient();
+ handlePrgButton();
+ if(millis()-lastDisplay>400){drawDisplay();lastDisplay=millis();}
+ delay(2);
+}
