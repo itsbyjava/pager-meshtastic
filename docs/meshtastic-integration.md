@@ -1,58 +1,61 @@
-# Meshtastic integration plan — dual-board prototype
+# Meshtastic integration — shared WLAN / TCP client
 
-Status: design decision for the next prototype step. No UART pins are assigned and no hardware is wired yet.
+Status: first software integration is implemented in the TasticPager firmware. Hardware-to-hardware testing is still pending.
 
-## Chosen bench architecture
+## Chosen architecture
 
-- **Heltec WiFi LoRa 32 V3.2 = TasticPager controller.** Keep the currently working TasticPager firmware, OLED, local Wi-Fi access point and dashboard on this board.
-- **Heltec WiFi LoRa 32 V4.3 = Meshtastic radio companion.** Flash the matching official Meshtastic firmware to this second board. It handles LoRa/Meshtastic networking.
-- Connect the boards later with a 3.3 V UART link. TasticPager will act as a Meshtastic client and consume received messages from the companion.
+- **Heltec WiFi LoRa 32 V3.2:** runs TasticPager firmware, OLED, dashboard and Meshtastic TCP client.
+- **Heltec WiFi LoRa 32 V4.3:** runs the matching Meshtastic firmware and acts as the LoRa radio node.
+- Both boards join the same existing 2.4 GHz WLAN as clients. They do not create a TasticPager setup hotspot.
+- The V3.2 connects over the local WLAN to the V4.3 Meshtastic Client API using TCP port 4403. No UART wires are required for this architecture.
 
-This avoids trying to run stock Meshtastic firmware and the standalone TasticPager firmware on the same ESP32-S3 at the same time. It also keeps the working dashboard board recoverable while the radio side is developed.
+Meshtastic documents TCP Client API access on port 4403 and Wi-Fi network configuration for supported nodes. The Meshtastic Arduino library provides the Protobuf definitions used by the TasticPager TCP client.
 
-## Important: identify the V4.3 variant before flashing
+## Identify V4.3 before flashing
 
 Heltec currently documents two different V4.3 variants:
 
-- **V4.3 R2:** ESP32-S3R2, 2 MB PSRAM. Use the `heltec-v4` Meshtastic firmware family.
-- **V4.3 R8:** ESP32-S3R8, 8 MB PSRAM. This is a separate hardware variant with a different pinout; use the `heltec-v4-r8` firmware family.
+- **V4.3 R2:** ESP32-S3R2, 2 MB PSRAM. Meshtastic firmware target family: `heltec-v4`.
+- **V4.3 R8:** ESP32-S3R8, 8 MB PSRAM. Meshtastic firmware target family: `heltec-v4-r8`.
 
-Do not guess based on the V4.3 name alone. Read the MCU marking / board label and choose the matching firmware in the Meshtastic Web Flasher. Heltec's V4.3 guidance specifies Meshtastic newer than 2.7.20 for R2 and newer than 2.7.25 for R8. Select the current stable release that meets the corresponding minimum and the correct device target.
+Do not infer the revision from the V4.3 silkscreen alone. Read the MCU marking / board label and select the matching device target in the Meshtastic Web Flasher. Heltec's V4.3 guidance specifies firmware newer than 2.7.20 for R2 and newer than 2.7.25 for R8; choose a current stable release that satisfies the corresponding minimum.
 
-## Transport
+## Configure the V4.3 Meshtastic radio
 
-Use the Meshtastic Serial Module in PROTO mode. This exposes the same Protobuf Client API used by Meshtastic apps. The documented default serial baud is 38400.
+1. Flash the matching official Meshtastic firmware to the V4.3 only. Do not replace the TasticPager firmware on V3.2.
+2. Connect to the Meshtastic V4.3 using the Meshtastic app over Bluetooth or USB.
+3. In Device configuration → Network, enable Wi-Fi and configure the existing 2.4 GHz network: SSID `TasticPager` and the local WLAN password.
+4. Confirm the V4.3 receives a LAN IP address. Find it in the router's DHCP/client list or in the Meshtastic app/device connection details.
+5. Confirm that network clients can reach the V4.3 on TCP port 4403. Keep both Heltec boards on the same non-isolated LAN; guest Wi-Fi or client isolation can block this.
 
-After selecting safe, free GPIO pins from both exact board pin maps:
+## Configure the TasticPager V3.2
 
-1. Configure the V4.3 Meshtastic node with serial.enabled=true, serial.mode=PROTO, and the selected serial.txd / serial.rxd values.
-2. Connect radio-node TX to pager RX, radio-node RX to pager TX, and GND to GND.
-3. Keep the link at 3.3 V logic. Do not connect the boards' 5 V rails together. Do not choose pins until the exact R2/R8 revision and the V3.2 schematic/pin map have been checked.
-4. Verify the stream with a computer/USB-UART test before enabling the client in the pager firmware.
+1. Open the TasticPager dashboard from the V3.2 IP address.
+2. In **Meshtastic-Funkmodul**, enable reception.
+3. Enter the V4.3 IP address and port `4403`.
+4. Save the settings. The dashboard should report the Meshtastic TCP connection as connected.
+5. Send a test text message over the Meshtastic mesh. The message should appear as the most recent received text.
 
-The official Meshtastic Arduino client library supports Serial and Wi-Fi client connections. Review its GPL-3.0 license and project distribution implications before adding it as a dependency.
+## Current message-to-alert behavior
 
-## Software phases
+- The V3.2 client requests the Meshtastic Protobuf Client API configuration after connecting and maintains the TCP connection with periodic heartbeats.
+- The initial receiver handles decoded `TEXT_MESSAGE_APP` packets. Other Meshtastic packet types are ignored for now.
+- A selected and enabled Melde-Schleife triggers the on-screen test alarm only when the received text begins with that group's configured alarm code (for example `FW001`).
+- Unselected or disabled groups do not trigger the pager.
+- Alarm outputs remain software simulation only. No physical LED, vibration motor or speaker is driven.
 
-1. Confirm V4.3 is R2 or R8. Do not flash until identified.
-2. Install matching Meshtastic firmware on V4.3 only; leave V3.2 TasticPager firmware intact.
-3. Configure and test Meshtastic reception on V4.3 by itself, using EU_868 and the correct antenna.
-4. Select and document a non-conflicting UART pin pair for both boards.
-5. Test the wired PROTO link and parse text-message packets with the Meshtastic Arduino client.
-6. Pass normalized inbound messages to TasticPager's AlertEngine. Match stable group identifiers / configured alarm codes; never trigger on arbitrary text or unselected groups.
-7. Add watchdogs, stale-link indication, message validation, duplicate/replay handling and fail-safe output timeouts before any field use.
+## Important limitations and safety
 
-## Current limitations
-
-- The V0.1 TasticPager firmware still has no Meshtastic receive/transmit implementation.
-- No UART pins are assigned and no wires should be connected yet.
-- The dashboard's LED, vibration and audio controls are still simulation only.
-- Bench prototype only. Do not rely on this as an operational emergency paging receiver.
+- The TCP integration has only been build-checked; it has not yet been verified against a live V4.3 Meshtastic radio.
+- The Meshtastic V4.3 network/API address and channel configuration must be tested on the user's actual WLAN.
+- The dashboard/API has no authentication yet. Only use it on a trusted, isolated network. TCP port 4403 is also a powerful local client interface; do not expose it to the public internet.
+- No end-to-end reliability, duplicate/replay rejection, acknowledgements, priority escalation or physical alarm driver has been validated.
+- This remains a bench prototype and must not be used as an operational emergency paging receiver.
 
 ## References
 
-- Meshtastic Heltec LoRa 32 support: https://meshtastic.org/docs/hardware/devices/heltec-automation/lora32/
-- Meshtastic Serial Module / PROTO mode: https://meshtastic.org/docs/configuration/module/serial/
-- Meshtastic Client API: https://meshtastic.org/docs/development/device/client-api/
-- Meshtastic Arduino client: https://github.com/meshtastic/Meshtastic-arduino
-- Heltec V4.3 R2/R8 comparison and firmware guidance: https://heltec.org/project/wifi-lora-32-v4-r2
+- Meshtastic TCP Client API (port 4403): https://meshtastic.org/docs/development/device/client-api/
+- Meshtastic network connection and Wi-Fi setup: https://meshtastic.org/docs/software/android/user/connections/
+- Meshtastic Serial/TCP configuration: https://meshtastic.org/docs/configuration/module/serial/
+- Meshtastic Arduino Protobuf driver: https://github.com/meshtastic/Meshtastic-arduino
+- Heltec V4.3 R2 / R8 hardware and firmware guidance: https://heltec.org/project/wifi-lora-32-v4-r2
