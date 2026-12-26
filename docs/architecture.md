@@ -39,11 +39,15 @@ The dashboard simulation is a test mode, not a physical alarm. Hardware output a
 The PRG user switch is a normal GPIO input (GPIO0 on the documented V4 family); RST is the ESP32 reset/CHIP_PU line. RST cannot be sampled as a second software button while it is held. A true "hold PRG + RST to switch off, then hold both to wake" requires a suitable external power-latch/wake circuit or a revised physical button arrangement. The starter firmware deliberately does not pretend this works in software.
 
 ## Meshtastic decision
-A stock Meshtastic firmware image and a separate standalone TasticPager firmware cannot both run simultaneously on the same MCU. A later implementation must choose a maintainable integration architecture, preferably:
-- a TasticPager fork/module built within the Meshtastic firmware tree, or
-- a second Meshtastic radio node connected to the pager controller over a documented serial/BLE interface.
+A stock Meshtastic firmware image and a separate standalone TasticPager firmware cannot both run simultaneously on the same MCU.
 
-No LoRa RX/TX is enabled in V0.1. Do not treat this project as an operational emergency paging receiver.
+**Chosen next prototype architecture:** keep the working TasticPager firmware on the V3.2 controller and use the V4.3 as a separate Meshtastic radio companion. Connect them over the Meshtastic Serial Module in PROTO mode using a documented Protobuf client API. This leaves the current dashboard firmware intact while the radio path is tested independently.
+
+The V4.3 must first be identified as R2 or R8; those variants have different Meshtastic firmware targets and the R8 has a different pinout. No UART pins are assigned and no wiring is approved until the exact V4.3 variant and both board pin maps are verified. See docs/meshtastic-integration.md for the staged bring-up plan.
+
+A Meshtastic firmware fork running TasticPager modules on a single board remains a possible later alternative, but it is not the selected V0.1 integration path.
+
+No LoRa RX/TX is enabled in the current TasticPager firmware. Do not treat this project as an operational emergency paging receiver.
 
 ## Security / field readiness
 V0.1 is for bench development only. The AP passphrase is a development default and should be changed. The configuration API has no user authentication yet. Add a pairing/credential flow and authenticated remote control before any field use. Validate all incoming message signatures/IDs, replay behavior and fail-safe timeout before relying on alerts.
