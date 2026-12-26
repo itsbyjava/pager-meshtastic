@@ -82,6 +82,8 @@ void loadConfig(){
  }
  if(needsSave)saveConfig();
 }
+void sendJson(int status,JsonDocument &doc);
+
 void configureMeshtasticFromConfig(){
  String host=config["meshtastic"]["host"] | "";
  bool enabled=config["meshtastic"]["enabled"] | false;
