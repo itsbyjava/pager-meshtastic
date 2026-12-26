@@ -1,0 +1,28 @@
+name: TasticPager PlatformIO Build
+on:
+  push:
+    paths:
+      - "**/*.cpp"
+      - "**/*.h"
+      - "*.ini"
+      - "*.csv"
+      - ".github/workflows/build.yml"
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [heltec_v3_2, heltec_v4_3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install PlatformIO
+        run: pip install platformio
+      - name: Compile firmware
+        run: pio run -e ${{ matrix.environment }}
