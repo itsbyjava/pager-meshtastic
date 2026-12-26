@@ -79,7 +79,7 @@ void handleFromRadio(const uint8_t *payload, size_t payloadSize) {
   char text[234];
   if (textSize >= sizeof(text)) textSize = sizeof(text) - 1;
   memcpy(text, packet.decoded.payload.bytes, textSize);
-  text[textSize] = '\\0';
+  text[textSize] = '\0';
   if (textCallback) textCallback(packet.from, packet.to, packet.channel, text);
 }
 
